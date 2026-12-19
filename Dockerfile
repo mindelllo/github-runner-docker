@@ -1,88 +1,65 @@
-FROM mcr.microsoft.com/devcontainers/typescript-node:20-bookworm
+FROM ubuntu:24.04
 
-ARG SDK_VERSION=commandlinetools-linux-11076708_latest.zip
-ARG ANDROID_BUILD_VERSION=36
-ARG ANDROID_TOOLS_VERSION=36.0.0
-ARG NDK_VERSION=27.1.12297006
-ARG NODE_VERSION=22.14
-ARG WATCHMAN_VERSION=4.9.0
-ARG CMAKE_VERSION=3.30.5
-ARG RUNNER_VERSION=2.331.0
-
-# set default environment variables, please don't remove old env for compatibilty issue
-ENV ADB_INSTALL_TIMEOUT=10
-ENV ANDROID_HOME=/opt/android
-ENV ANDROID_SDK_ROOT=${ANDROID_HOME}
-ENV ANDROID_NDK_HOME=${ANDROID_HOME}/ndk/$NDK_VERSION
-
-ENV JAVA_HOME=/usr/lib/jvm/java-17-openjdk-amd64
-ENV CMAKE_BIN_PATH=${ANDROID_HOME}/cmake/$CMAKE_VERSION/bin
-
-ENV PATH=${CMAKE_BIN_PATH}:${ANDROID_HOME}/cmdline-tools/latest/bin:${ANDROID_HOME}/emulator:${ANDROID_HOME}/platform-tools:${ANDROID_HOME}/tools:${ANDROID_HOME}/tools/bin:${PATH}
-
-
-# Prevents installdependencies.sh from prompting the user and blocking the image creation
+ARG RUNNER_VERSION=2.339.1
 ARG DEBIAN_FRONTEND=noninteractive
 
-# Install system dependencies
-RUN apt update -y && apt upgrade -y
-RUN apt install -qq -y --no-install-recommends \
-        usbutils \
-        openjdk-17-jdk-headless \
-        ruby \
-        ruby-dev \
-        ninja-build \
-        # Dev libraries requested by Hermes
-        libicu-dev \
-        # Dev dependencies required by linters
+# Install minimal base tools required by the runner, startup scripts, and workflows
+RUN apt-get update \
+    && apt-get install -qq -y --no-install-recommends \
+        ca-certificates \
+        curl \
+        git \
+        gnupg \
+        gosu \
         jq \
-        ;
-RUN gem install bundler;
-RUN rm -rf /var/lib/apt/lists/*;
+        sudo \
+    && rm -rf /var/lib/apt/lists/*
 
-# Full reference at https://dl.google.com/android/repository/repository2-1.xml
-# download and unpack android
-RUN curl -sS https://dl.google.com/android/repository/${SDK_VERSION} -o /tmp/sdk.zip \
-    && mkdir -p ${ANDROID_HOME}/cmdline-tools \
-    && unzip -q -d ${ANDROID_HOME}/cmdline-tools /tmp/sdk.zip \
-    && mv ${ANDROID_HOME}/cmdline-tools/cmdline-tools ${ANDROID_HOME}/cmdline-tools/latest \
-    && rm /tmp/sdk.zip \
-    && yes | sdkmanager --licenses \
-    && yes | sdkmanager "platform-tools" \
-        "platforms;android-$ANDROID_BUILD_VERSION" \
-        "build-tools;$ANDROID_TOOLS_VERSION" \
-        "cmake;$CMAKE_VERSION" \
-        "ndk;$NDK_VERSION" \
-    && rm -rf ${ANDROID_HOME}/.android \
-    && chmod 777 -R /opt/android
+# Install Docker CLI (with Buildx and Compose plugins) for docker.sock access
+RUN install -m 0755 -d /etc/apt/keyrings \
+    && curl -fsSL https://download.docker.com/linux/ubuntu/gpg -o /etc/apt/keyrings/docker.asc \
+    && chmod a+r /etc/apt/keyrings/docker.asc \
+    && echo "deb [arch=$(dpkg --print-architecture) signed-by=/etc/apt/keyrings/docker.asc] https://download.docker.com/linux/ubuntu $(. /etc/os-release && echo ${UBUNTU_CODENAME:-$VERSION_CODENAME}) stable" \
+        > /etc/apt/sources.list.d/docker.list \
+    && apt-get update \
+    && apt-get install -qq -y --no-install-recommends \
+        docker-ce-cli \
+        docker-buildx-plugin \
+        docker-compose-plugin \
+    && rm -rf /var/lib/apt/lists/*
 
 # Disable git safe directory check as this is causing GHA to fail on GH Runners
-RUN git config --global --add safe.directory '*'
+RUN git config --system --add safe.directory '*'
 
-# Configure USB/ADB access for Android development
-RUN groupadd -f plugdev \
-    && usermod -a -G plugdev node \
-    && mkdir -p /etc/udev/rules.d \
-    && echo 'SUBSYSTEM=="usb", ATTR{idVendor}=="04e8", MODE="0666", GROUP="plugdev"' > /etc/udev/rules.d/51-android.rules \
-    && echo 'SUBSYSTEM=="usb", ATTR{idVendor}=="18d1", MODE="0666", GROUP="plugdev"' >> /etc/udev/rules.d/51-android.rules \
-    && echo 'SUBSYSTEM=="usb", ATTR{idVendor}=="0bb4", MODE="0666", GROUP="plugdev"' >> /etc/udev/rules.d/51-android.rules \
-    && echo 'SUBSYSTEM=="usb", ATTR{idVendor}=="22b8", MODE="0666", GROUP="plugdev"' >> /etc/udev/rules.d/51-android.rules \
-    && echo 'SUBSYSTEM=="usb", ATTR{idVendor}=="1004", MODE="0666", GROUP="plugdev"' >> /etc/udev/rules.d/51-android.rules \
-    && chmod 644 /etc/udev/rules.d/51-android.rules
+# Create a non-root runner user with passwordless sudo so workflows can install dependencies
+# (do not hardcode UID 1000 since ubuntu:24.04 already assigns it to the default 'ubuntu' user)
+RUN useradd -m -s /bin/bash runner \
+    && echo "runner ALL=(ALL) NOPASSWD:ALL" > /etc/sudoers.d/runner \
+    && chmod 0440 /etc/sudoers.d/runner
 
-RUN cd /home/node && mkdir actions-runner && cd actions-runner \
-    && curl -O -L https://github.com/actions/runner/releases/download/v${RUNNER_VERSION}/actions-runner-linux-x64-${RUNNER_VERSION}.tar.gz \
-    && tar xzf ./actions-runner-linux-x64-${RUNNER_VERSION}.tar.gz
+ENV RUNNER_IMAGE_DIR=/opt/actions-runner-image
+ENV RUNNER_BASE_DIR=/opt/actions-runner
+ENV RUNNER_USER=runner
 
-RUN chown -R node ~node && /home/node/actions-runner/bin/installdependencies.sh
+RUN mkdir -p "${RUNNER_IMAGE_DIR}" \
+    && cd "${RUNNER_IMAGE_DIR}" \
+    && curl -fsSL -O "https://github.com/actions/runner/releases/download/v${RUNNER_VERSION}/actions-runner-linux-x64-${RUNNER_VERSION}.tar.gz" \
+    && tar xzf "./actions-runner-linux-x64-${RUNNER_VERSION}.tar.gz" \
+    && rm -f "./actions-runner-linux-x64-${RUNNER_VERSION}.tar.gz" \
+    && test -x "${RUNNER_IMAGE_DIR}/externals/node24/bin/node"
 
-COPY start.sh start.sh
+RUN "${RUNNER_IMAGE_DIR}/bin/installdependencies.sh" \
+    && rm -rf /var/lib/apt/lists/*
 
-# make the script executable
-RUN chmod +x start.sh
+ENV ACTIONS_RUNNER_HOOK_JOB_STARTED=/usr/local/libexec/actions-runner/fix-work-permissions.sh
+ENV ACTIONS_RUNNER_HOOK_JOB_COMPLETED=/usr/local/libexec/actions-runner/fix-work-permissions.sh
 
-# since the config and run script for actions are not allowed to be run by root,
-# set the user to "docker" so all subsequent commands are run as the docker user
-USER node
+COPY fix-work-permissions.sh /usr/local/libexec/actions-runner/fix-work-permissions.sh
+COPY start.sh /usr/local/bin/start.sh
 
-ENTRYPOINT ["./start.sh"]
+RUN chmod 755 /usr/local/libexec/actions-runner/fix-work-permissions.sh \
+    && chmod 755 /usr/local/bin/start.sh
+
+# start.sh begins as root to sync /var/run/docker.sock group permissions for runner,
+# then drops privileges to runner via gosu since the runner cannot run as root
+ENTRYPOINT ["/usr/local/bin/start.sh"]

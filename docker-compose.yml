@@ -3,8 +3,12 @@ services:
     build: .
     restart: unless-stopped
     env_file: .env
+    environment:
+      - RUNNER_BASE_DIR=${RUNNER_BASE_DIR:-/opt/actions-runner}
     volumes:
       - /var/run/docker.sock:/var/run/docker.sock
+      - ${RUNNER_BASE_DIR:-/opt/actions-runner}:${RUNNER_BASE_DIR:-/opt/actions-runner}
+      - ${HOME}/Downloads/Xcode_27.3.xip:/opt/xcode/Xcode_27.3.xip
     deploy:
       mode: replicated
       replicas: ${GHA_REPLICAS:-1}
