@@ -1,0 +1,7 @@
+services:
+  runner:
+    build:
+      context: ./docker
+      dockerfile: Dockerfile
+      args:
+        RUNNER_VERSION: ${RUNNER_VERSION:-2.339.1}

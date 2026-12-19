@@ -1,0 +1,171 @@
+name: Publish Images
+
+on:
+  schedule:
+    - cron: '0 */6 * * *'
+  push:
+    branches:
+      - main
+    paths:
+      - 'docker/**'
+      - '.github/workflows/publish.yml'
+      - 'scripts/resolve-versions.sh'
+      - 'scripts/smoke-test.sh'
+  workflow_dispatch:
+    inputs:
+      runner_version:
+        description: 'Specific actions/runner version to build (e.g. 2.339.1). Leave empty to auto-sync.'
+        required: false
+        type: string
+        default: ''
+      sync_count:
+        description: 'Number of most recent stable releases to inspect when auto-syncing.'
+        required: false
+        type: string
+        default: '5'
+      force_rebuild:
+        description: 'Rebuild and overwrite tags even if the version already exists in GHCR.'
+        required: false
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+  packages: write
+  id-token: write
+  attestations: write
+
+concurrency:
+  group: publish-images
+  cancel-in-progress: false
+
+jobs:
+  resolve:
+    name: Resolve Runner Versions
+    runs-on: ubuntu-latest
+    outputs:
+      matrix: ${{ steps.resolve.outputs.matrix }}
+      has_versions: ${{ steps.resolve.outputs.has_versions }}
+      image_repo: ${{ steps.meta.outputs.image_repo }}
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Compute lowercase GHCR image repository
+        id: meta
+        run: |
+          image_repo="ghcr.io/$(echo "${GITHUB_REPOSITORY}" | tr '[:upper:]' '[:lower:]')"
+          echo "image_repo=${image_repo}" >> "${GITHUB_OUTPUT}"
+
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@v3
+
+      - name: Log in to GitHub Container Registry
+        uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Determine versions to build
+        id: resolve
+        env:
+          IMAGE_REPO: ${{ steps.meta.outputs.image_repo }}
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          EVENT_NAME: ${{ github.event_name }}
+          INPUT_VERSION: ${{ inputs.runner_version }}
+          INPUT_SYNC_COUNT: ${{ inputs.sync_count }}
+          INPUT_FORCE_REBUILD: ${{ inputs.force_rebuild }}
+          VAR_SYNC_VERSIONS_COUNT: ${{ vars.SYNC_VERSIONS_COUNT }}
+          VAR_ACTIVE_REBUILD_COUNT: ${{ vars.ACTIVE_REBUILD_COUNT }}
+        run: |
+          case "${EVENT_NAME}" in
+            workflow_dispatch)
+              TARGET_VERSION="${INPUT_VERSION}"
+              SYNC_COUNT="${INPUT_SYNC_COUNT:-5}"
+              FORCE_REBUILD="${INPUT_FORCE_REBUILD:-false}"
+              ;;
+            push)
+              TARGET_VERSION=""
+              SYNC_COUNT="${VAR_ACTIVE_REBUILD_COUNT:-1}"
+              FORCE_REBUILD="true"
+              ;;
+            *)
+              TARGET_VERSION=""
+              SYNC_COUNT="${VAR_SYNC_VERSIONS_COUNT:-5}"
+              FORCE_REBUILD="false"
+              ;;
+          esac
+
+          export TARGET_VERSION SYNC_COUNT FORCE_REBUILD
+          ./scripts/resolve-versions.sh >/dev/null
+
+  build-and-push:
+    name: Build & Push v${{ matrix.version }}
+    needs: resolve
+    if: needs.resolve.outputs.has_versions == 'true'
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      max-parallel: 2
+      matrix: ${{ fromJson(needs.resolve.outputs.matrix) }}
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up QEMU
+        uses: docker/setup-qemu-action@v3
+
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@v3
+
+      - name: Log in to GitHub Container Registry
+        uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Build linux/amd64 image for smoke testing
+        uses: docker/build-push-action@v6
+        with:
+          context: ./docker
+          file: ./docker/Dockerfile
+          platforms: linux/amd64
+          load: true
+          tags: github-runner-docker:test-${{ matrix.version }}
+          build-args: |
+            RUNNER_VERSION=${{ matrix.version }}
+          cache-from: type=gha,scope=runner-${{ matrix.version }}
+          cache-to: type=gha,mode=max,scope=runner-${{ matrix.version }}
+
+      - name: Run smoke tests before publishing
+        run: ./scripts/smoke-test.sh "github-runner-docker:test-${{ matrix.version }}"
+
+      - name: Build and push multi-arch image
+        uses: docker/build-push-action@v6
+        with:
+          context: ./docker
+          file: ./docker/Dockerfile
+          platforms: linux/amd64,linux/arm64
+          push: true
+          tags: ${{ matrix.tags }}
+          build-args: |
+            RUNNER_VERSION=${{ matrix.version }}
+          labels: |
+            org.opencontainers.image.source=${{ github.server_url }}/${{ github.repository }}
+            org.opencontainers.image.revision=${{ github.sha }}
+            org.opencontainers.image.version=${{ matrix.version }}
+          provenance: mode=max
+          sbom: true
+          cache-from: type=gha,scope=runner-${{ matrix.version }}
+          cache-to: type=gha,mode=max,scope=runner-${{ matrix.version }}
+
+      - name: Verify published multi-arch manifest
+        env:
+          IMAGE_REF: ${{ needs.resolve.outputs.image_repo }}:${{ matrix.version }}
+        run: |
+          manifest=$(docker buildx imagetools inspect "${IMAGE_REF}")
+          echo "${manifest}"
+          grep -q "linux/amd64" <<< "${manifest}"
+          grep -q "linux/arm64" <<< "${manifest}"
