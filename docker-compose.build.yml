@@ -2,6 +2,7 @@ services:
   runner:
     build:
       context: ./docker
-      dockerfile: Dockerfile
+      dockerfile: ${RUNNER_DISTRO:-ubuntu}/Dockerfile
       args:
+        UBUNTU_VERSION: ${UBUNTU_VERSION:-26.04}
         RUNNER_VERSION: ${RUNNER_VERSION:-2.339.1}

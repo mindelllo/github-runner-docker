@@ -1,15 +1,18 @@
-FROM ubuntu:24.04
+ARG UBUNTU_VERSION=26.04
+FROM ubuntu:${UBUNTU_VERSION}
 
-SHELL ["/bin/bash", "-o", "pipefail", "-c"]
-
+ARG UBUNTU_VERSION
 ARG TARGETARCH
 ARG RUNNER_VERSION=2.339.1
 ARG RUNNER_SHA256=""
 ARG DEBIAN_FRONTEND=noninteractive
 
+SHELL ["/bin/bash", "-o", "pipefail", "-c"]
+
 LABEL org.opencontainers.image.title="GitHub Actions Self-Hosted Runner" \
-      org.opencontainers.image.description="Minimal multi-arch Ubuntu 24.04 Docker image for GitHub Actions self-hosted runners with Docker-out-of-Docker support." \
+      org.opencontainers.image.description="Minimal multi-arch Ubuntu ${UBUNTU_VERSION} LTS Docker image for GitHub Actions self-hosted runners with Docker-out-of-Docker support." \
       org.opencontainers.image.source="https://github.com/mindelllo/github-runner-docker" \
+      org.opencontainers.image.base.name="docker.io/library/ubuntu:${UBUNTU_VERSION}" \
       org.opencontainers.image.licenses="MIT" \
       org.opencontainers.image.version="${RUNNER_VERSION}"
 
@@ -43,7 +46,7 @@ RUN install -m 0755 -d /etc/apt/keyrings \
 RUN git config --system --add safe.directory '*'
 
 # Create a non-root runner user with passwordless sudo so workflows can install dependencies
-# (do not hardcode UID 1000 since ubuntu:24.04 already assigns it to the default 'ubuntu' user)
+# (do not hardcode UID 1000 since Ubuntu 24.04+ already assigns it to the default 'ubuntu' user)
 RUN useradd -m -s /bin/bash runner \
     && echo "runner ALL=(ALL) NOPASSWD:ALL" > /etc/sudoers.d/runner \
     && chmod 0440 /etc/sudoers.d/runner

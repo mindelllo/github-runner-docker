@@ -1,16 +1,27 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-if [ "$#" -ne 1 ] || [ -z "${1:-}" ]; then
-    echo "Usage: $0 <image-ref>" >&2
+if [ "$#" -lt 1 ] || [ "$#" -gt 2 ] || [ -z "${1:-}" ]; then
+    echo "Usage: $0 <image-ref> [expected-ubuntu-version]" >&2
     exit 1
 fi
 
 IMAGE="$1"
+EXPECTED_UBUNTU_VERSION="${2:-}"
 
 echo "Running smoke tests against ${IMAGE}..."
 
-docker run --rm --entrypoint /bin/bash "${IMAGE}" -ceu '
+docker run --rm \
+    -e EXPECTED_UBUNTU_VERSION="${EXPECTED_UBUNTU_VERSION}" \
+    --entrypoint /bin/bash "${IMAGE}" -ceu '
+    # shellcheck disable=SC1091
+    source /etc/os-release
+    echo "OS: ${PRETTY_NAME}"
+    if [ -n "${EXPECTED_UBUNTU_VERSION}" ] && [ "${VERSION_ID:-}" != "${EXPECTED_UBUNTU_VERSION}" ]; then
+        echo "ERROR: Expected Ubuntu VERSION_ID=${EXPECTED_UBUNTU_VERSION}, got ${VERSION_ID:-unknown}." >&2
+        exit 1
+    fi
+
     test -x /usr/local/bin/start.sh
     test -x /usr/local/libexec/actions-runner/fix-work-permissions.sh
 

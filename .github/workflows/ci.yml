@@ -15,6 +15,8 @@ jobs:
   lint:
     name: Lint & Validate
     runs-on: ubuntu-latest
+    outputs:
+      ubuntu_matrix: ${{ steps.ubuntu.outputs.ubuntu_matrix }}
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
@@ -22,7 +24,7 @@ jobs:
       - name: Lint Dockerfile with Hadolint
         uses: hadolint/hadolint-action@v3.1.0
         with:
-          dockerfile: docker/Dockerfile
+          dockerfile: docker/ubuntu/Dockerfile
           config: .hadolint.yaml
 
       - name: Lint shell scripts with ShellCheck
@@ -33,10 +35,17 @@ jobs:
           docker compose --env-file .env.example config --quiet
           docker compose --env-file .env.example -f docker-compose.yml -f docker-compose.build.yml config --quiet
 
+      - name: Resolve active Ubuntu LTS matrix
+        id: ubuntu
+        run: ./scripts/resolve-ubuntu-lts.sh >/dev/null
+
   build-and-test:
-    name: Build & Smoke Test
+    name: Build & Smoke Test (Ubuntu ${{ matrix.ubuntu_version }})
     needs: lint
     runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix: ${{ fromJson(needs.lint.outputs.ubuntu_matrix) }}
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
@@ -48,12 +57,14 @@ jobs:
         uses: docker/build-push-action@v6
         with:
           context: ./docker
-          file: ./docker/Dockerfile
+          file: ./docker/ubuntu/Dockerfile
           platforms: linux/amd64
           load: true
-          tags: github-runner-docker:ci
-          cache-from: type=gha
-          cache-to: type=gha,mode=max
+          tags: github-runner-docker:ci-ubuntu${{ matrix.ubuntu_version }}
+          build-args: |
+            UBUNTU_VERSION=${{ matrix.ubuntu_version }}
+          cache-from: type=gha,scope=ci-ubuntu-${{ matrix.ubuntu_version }}
+          cache-to: type=gha,mode=max,scope=ci-ubuntu-${{ matrix.ubuntu_version }}
 
       - name: Run smoke tests
-        run: ./scripts/smoke-test.sh github-runner-docker:ci
+        run: ./scripts/smoke-test.sh "github-runner-docker:ci-ubuntu${{ matrix.ubuntu_version }}" "${{ matrix.ubuntu_version }}"

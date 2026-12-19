@@ -9,6 +9,7 @@ on:
     paths:
       - 'docker/**'
       - '.github/workflows/publish.yml'
+      - 'scripts/resolve-ubuntu-lts.sh'
       - 'scripts/resolve-versions.sh'
       - 'scripts/smoke-test.sh'
   workflow_dispatch:
@@ -18,11 +19,16 @@ on:
         required: false
         type: string
         default: ''
+      ubuntu_version:
+        description: 'Specific Ubuntu LTS version to build (e.g. 26.04, 24.04, 22.04). Leave empty for all active LTS versions.'
+        required: false
+        type: string
+        default: ''
       sync_count:
         description: 'Number of most recent stable releases to inspect when auto-syncing.'
         required: false
         type: string
-        default: '5'
+        default: '3'
       force_rebuild:
         description: 'Rebuild and overwrite tags even if the version already exists in GHCR.'
         required: false
@@ -41,7 +47,7 @@ concurrency:
 
 jobs:
   resolve:
-    name: Resolve Runner Versions
+    name: Resolve Runner & LTS Versions
     runs-on: ubuntu-latest
     outputs:
       matrix: ${{ steps.resolve.outputs.matrix }}
@@ -74,6 +80,7 @@ jobs:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           EVENT_NAME: ${{ github.event_name }}
           INPUT_VERSION: ${{ inputs.runner_version }}
+          INPUT_UBUNTU_VERSION: ${{ inputs.ubuntu_version }}
           INPUT_SYNC_COUNT: ${{ inputs.sync_count }}
           INPUT_FORCE_REBUILD: ${{ inputs.force_rebuild }}
           VAR_SYNC_VERSIONS_COUNT: ${{ vars.SYNC_VERSIONS_COUNT }}
@@ -82,32 +89,35 @@ jobs:
           case "${EVENT_NAME}" in
             workflow_dispatch)
               TARGET_VERSION="${INPUT_VERSION}"
-              SYNC_COUNT="${INPUT_SYNC_COUNT:-5}"
+              TARGET_UBUNTU="${INPUT_UBUNTU_VERSION}"
+              SYNC_COUNT="${INPUT_SYNC_COUNT:-3}"
               FORCE_REBUILD="${INPUT_FORCE_REBUILD:-false}"
               ;;
             push)
               TARGET_VERSION=""
+              TARGET_UBUNTU=""
               SYNC_COUNT="${VAR_ACTIVE_REBUILD_COUNT:-1}"
               FORCE_REBUILD="true"
               ;;
             *)
               TARGET_VERSION=""
-              SYNC_COUNT="${VAR_SYNC_VERSIONS_COUNT:-5}"
+              TARGET_UBUNTU=""
+              SYNC_COUNT="${VAR_SYNC_VERSIONS_COUNT:-3}"
               FORCE_REBUILD="false"
               ;;
           esac
 
-          export TARGET_VERSION SYNC_COUNT FORCE_REBUILD
+          export TARGET_VERSION TARGET_UBUNTU SYNC_COUNT FORCE_REBUILD
           ./scripts/resolve-versions.sh >/dev/null
 
   build-and-push:
-    name: Build & Push v${{ matrix.version }}
+    name: Build & Push v${{ matrix.version }} (${{ matrix.distro }} ${{ matrix.ubuntu_version }})
     needs: resolve
     if: needs.resolve.outputs.has_versions == 'true'
     runs-on: ubuntu-latest
     strategy:
       fail-fast: false
-      max-parallel: 2
+      max-parallel: 3
       matrix: ${{ fromJson(needs.resolve.outputs.matrix) }}
     steps:
       - name: Checkout repository
@@ -130,40 +140,43 @@ jobs:
         uses: docker/build-push-action@v6
         with:
           context: ./docker
-          file: ./docker/Dockerfile
+          file: ./${{ matrix.dockerfile }}
           platforms: linux/amd64
           load: true
-          tags: github-runner-docker:test-${{ matrix.version }}
+          tags: github-runner-docker:test-${{ matrix.version }}-${{ matrix.distro }}${{ matrix.ubuntu_version }}
           build-args: |
             RUNNER_VERSION=${{ matrix.version }}
-          cache-from: type=gha,scope=runner-${{ matrix.version }}
-          cache-to: type=gha,mode=max,scope=runner-${{ matrix.version }}
+            UBUNTU_VERSION=${{ matrix.ubuntu_version }}
+          cache-from: type=gha,scope=runner-${{ matrix.version }}-${{ matrix.distro }}${{ matrix.ubuntu_version }}
+          cache-to: type=gha,mode=max,scope=runner-${{ matrix.version }}-${{ matrix.distro }}${{ matrix.ubuntu_version }}
 
       - name: Run smoke tests before publishing
-        run: ./scripts/smoke-test.sh "github-runner-docker:test-${{ matrix.version }}"
+        run: ./scripts/smoke-test.sh "github-runner-docker:test-${{ matrix.version }}-${{ matrix.distro }}${{ matrix.ubuntu_version }}" "${{ matrix.ubuntu_version }}"
 
       - name: Build and push multi-arch image
         uses: docker/build-push-action@v6
         with:
           context: ./docker
-          file: ./docker/Dockerfile
+          file: ./${{ matrix.dockerfile }}
           platforms: linux/amd64,linux/arm64
           push: true
           tags: ${{ matrix.tags }}
           build-args: |
             RUNNER_VERSION=${{ matrix.version }}
+            UBUNTU_VERSION=${{ matrix.ubuntu_version }}
           labels: |
             org.opencontainers.image.source=${{ github.server_url }}/${{ github.repository }}
             org.opencontainers.image.revision=${{ github.sha }}
             org.opencontainers.image.version=${{ matrix.version }}
+            org.opencontainers.image.base.name=docker.io/library/ubuntu:${{ matrix.ubuntu_version }}
           provenance: mode=max
           sbom: true
-          cache-from: type=gha,scope=runner-${{ matrix.version }}
-          cache-to: type=gha,mode=max,scope=runner-${{ matrix.version }}
+          cache-from: type=gha,scope=runner-${{ matrix.version }}-${{ matrix.distro }}${{ matrix.ubuntu_version }}
+          cache-to: type=gha,mode=max,scope=runner-${{ matrix.version }}-${{ matrix.distro }}${{ matrix.ubuntu_version }}
 
       - name: Verify published multi-arch manifest
         env:
-          IMAGE_REF: ${{ needs.resolve.outputs.image_repo }}:${{ matrix.version }}
+          IMAGE_REF: ${{ needs.resolve.outputs.image_repo }}:${{ matrix.canonical_tag }}
         run: |
           manifest=$(docker buildx imagetools inspect "${IMAGE_REF}")
           echo "${manifest}"
