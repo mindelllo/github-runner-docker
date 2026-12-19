@@ -12,6 +12,7 @@ RUN apt-get update \
         gnupg \
         gosu \
         jq \
+        unzip \
         sudo \
     && rm -rf /var/lib/apt/lists/*
 
