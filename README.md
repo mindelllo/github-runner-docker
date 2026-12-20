@@ -1,3 +1,5 @@
+[![Publish Images](https://github.com/mindelllo/github-runner-docker/actions/workflows/publish.yml/badge.svg)](https://github.com/mindelllo/github-runner-docker/actions/workflows/publish.yml)
+
 # GitHub Actions Runner (Docker)
 
 Multi-architecture (`linux/amd64` and `linux/arm64`) Docker images for self-hosted [GitHub Actions](https://docs.github.com/en/actions/hosting-your-own-runners) runners, published automatically to **GitHub Container Registry (`ghcr.io/mindelllo/github-runner-docker`)** for every stable release of `actions/runner` across all **active Ubuntu LTS releases** (currently `26.04` default, `24.04`, and `22.04`) and **active Alpine Linux branches** (currently `3.25` default, `3.24`, `3.23`, and `3.22`).
