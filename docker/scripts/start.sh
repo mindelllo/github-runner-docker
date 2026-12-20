@@ -34,8 +34,8 @@ if [ "$(id -u)" -eq 0 ]; then
     fi
 
     mkdir -p "${RUNNER_DIR}/_work"
-    rm -rf "${RUNNER_DIR}/bin" "${RUNNER_DIR}/externals" \
-           "${RUNNER_DIR}/.runner" "${RUNNER_DIR}/.credentials" "${RUNNER_DIR}/.credentials_rsaparams"
+    rm -rf "${RUNNER_DIR:?}/bin" "${RUNNER_DIR:?}/externals" \
+           "${RUNNER_DIR:?}/.runner" "${RUNNER_DIR:?}/.credentials" "${RUNNER_DIR:?}/.credentials_rsaparams"
     cp -a "${RUNNER_IMAGE_DIR}/." "${RUNNER_DIR}/"
 
     if [ ! -x "${RUNNER_DIR}/bin/Runner.Listener" ]; then
@@ -43,7 +43,7 @@ if [ "$(id -u)" -eq 0 ]; then
         exit 1
     fi
 
-    if ! find "${RUNNER_DIR}/externals" -maxdepth 3 -path '*/node*/bin/node' ! -path '*_alpine*' -type f -executable | grep -q .; then
+    if ! grep -q . < <(find "${RUNNER_DIR}/externals" -maxdepth 3 -path '*/node*/bin/node' ! -path '*_alpine*' -type f -executable); then
         echo "ERROR: No executable Node runtime found under ${RUNNER_DIR}/externals/node*/bin/node (check if ${RUNNER_BASE_DIR} is mounted with noexec or if the copy failed)." >&2
         exit 1
     fi

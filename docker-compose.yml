@@ -2,7 +2,9 @@ services:
   runner:
     image: ${RUNNER_IMAGE:-ghcr.io/mindelllo/github-runner-docker}:${RUNNER_VERSION:-latest}
     restart: unless-stopped
-    env_file: .env
+    env_file:
+      - path: .env
+        required: false
     environment:
       - RUNNER_BASE_DIR=${RUNNER_BASE_DIR:-/opt/actions-runner}
     volumes:
