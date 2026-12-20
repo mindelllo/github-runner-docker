@@ -61,12 +61,12 @@ RUN case "${TARGETARCH:-amd64}" in \
         *) echo "Unsupported TARGETARCH: ${TARGETARCH}" >&2; exit 1 ;; \
     esac \
     && mkdir -p "${RUNNER_IMAGE_DIR}" \
-    && cd "${RUNNER_IMAGE_DIR}" \
     && TARBALL="actions-runner-linux-${RUNNER_ARCH}-${RUNNER_VERSION}.tar.gz" \
-    && curl -fsSL -o "${TARBALL}" "https://github.com/actions/runner/releases/download/v${RUNNER_VERSION}/${TARBALL}" \
-    && if [ -n "${RUNNER_SHA256}" ]; then echo "${RUNNER_SHA256}  ${TARBALL}" | sha256sum -c -; fi \
-    && tar xzf "./${TARBALL}" \
-    && rm -f "./${TARBALL}" \
+    && TARBALL_PATH="/tmp/${TARBALL}" \
+    && curl -fsSL -o "${TARBALL_PATH}" "https://github.com/actions/runner/releases/download/v${RUNNER_VERSION}/${TARBALL}" \
+    && if [ -n "${RUNNER_SHA256}" ]; then echo "${RUNNER_SHA256}  ${TARBALL_PATH}" | sha256sum -c -; fi \
+    && tar -xzf "${TARBALL_PATH}" -C "${RUNNER_IMAGE_DIR}" \
+    && rm -f "${TARBALL_PATH}" \
     && test -x "${RUNNER_IMAGE_DIR}/bin/Runner.Listener" \
     && find "${RUNNER_IMAGE_DIR}/externals" -maxdepth 3 -path '*/node*/bin/node' ! -path '*_alpine*' -type f -executable | grep -q .
 
