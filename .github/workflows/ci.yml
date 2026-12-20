@@ -19,7 +19,7 @@ jobs:
       ubuntu_matrix: ${{ steps.ubuntu.outputs.ubuntu_matrix }}
     steps:
       - name: Checkout repository
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
 
       - name: Lint Dockerfile with Hadolint
         uses: hadolint/hadolint-action@v3.5.0
@@ -48,7 +48,7 @@ jobs:
       matrix: ${{ fromJson(needs.lint.outputs.ubuntu_matrix) }}
     steps:
       - name: Checkout repository
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
 
       - name: Set up Docker Buildx
         uses: docker/setup-buildx-action@v3
