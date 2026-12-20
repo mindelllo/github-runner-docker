@@ -72,11 +72,12 @@ RUN case "${TARGETARCH:-amd64}" in \
 
 COPY --chmod=755 scripts/alpine-node-wrapper.sh /tmp/alpine-node-wrapper.sh
 
-RUN while IFS= read -r node_bin; do \
+RUN find "${RUNNER_IMAGE_DIR}/externals" -maxdepth 3 -path '*/node*/bin/node' ! -path '*_alpine*' -type f -executable \
+    | while IFS= read -r node_bin; do \
         mv "${node_bin}" "${node_bin}.glibc" \
         && cp /tmp/alpine-node-wrapper.sh "${node_bin}" \
         && chmod 0755 "${node_bin}"; \
-    done < <(find "${RUNNER_IMAGE_DIR}/externals" -maxdepth 3 -path '*/node*/bin/node' ! -path '*_alpine*' -type f -executable) \
+    done \
     && rm -f /tmp/alpine-node-wrapper.sh
 
 ENV ACTIONS_RUNNER_HOOK_JOB_STARTED=/usr/local/libexec/actions-runner/fix-work-permissions.sh

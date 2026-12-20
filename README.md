@@ -197,12 +197,12 @@ IMAGE_REPO=ghcr.io/mindelllo/github-runner-docker TARGET_DISTRO=alpine SYNC_COUN
 
 ## CI/CD Pipelines
 
-- **[.github/workflows/ci.yml](.github/workflows/ci.yml)**: Runs on pull requests to `main` and pushes to non-`main` branches. Runs Hadolint (`docker/ubuntu/Dockerfile` and `docker/alpine/Dockerfile`), ShellCheck, `docker compose config --quiet` (including `RUNNER_DISTRO=alpine`), resolves active Ubuntu LTS and Alpine Linux versions, and builds/smoke-tests `linux/amd64` for every active distro version.
+- **[.github/workflows/ci.yml](.github/workflows/ci.yml)**: Runs on pull requests to `main` and pushes to non-`main` branches. Runs Hadolint (`docker/ubuntu/Dockerfile` and `docker/alpine/Dockerfile`), ShellCheck, `docker compose config --quiet` (including `RUNNER_DISTRO=alpine`), resolves active Ubuntu LTS and Alpine Linux versions, and builds/smoke-tests natively on both `linux/amd64` (`ubuntu-latest`) and `linux/arm64` (`ubuntu-24.04-arm`) for every active distro version.
 - **[.github/workflows/publish.yml](.github/workflows/publish.yml)**:
-  - **Schedule (`0 */6 * * *`)**: Resolves active Ubuntu LTS releases, active Alpine branches, and the latest `actions/runner` stable releases (default `3`, configurable via repository variable `SYNC_VERSIONS_COUNT`), then builds/pushes any missing `X.Y.Z-<distro><os_version>` variant in GHCR.
+  - **Schedule (`0 */6 * * *`)**: Resolves active Ubuntu LTS releases, active Alpine branches, and the latest `actions/runner` stable releases (default `3`, configurable via repository variable `SYNC_VERSIONS_COUNT`), then builds/publishes any missing `X.Y.Z-<distro><os_version>` variant in GHCR.
   - **Push to `main`** (changes under `docker/**`, `publish.yml`, `resolve-ubuntu-lts.sh`, `resolve-alpine.sh`, `resolve-versions.sh`, or `smoke-test.sh`): Force-rebuilds the latest active runner version(s) (default `1`, configurable via `ACTIVE_REBUILD_COUNT`) across all active Ubuntu LTS and Alpine releases.
   - **Manual (`workflow_dispatch`)**: Supports optional `runner_version`, `distro` (`all`, `ubuntu`, `alpine`), `os_version`, `sync_count`, and `force_rebuild` inputs.
-  - Runs smoke tests on `linux/amd64` (including distro/version validation, `Runner.Listener --version`, bundled Node, and `fix-work-permissions.sh`) before publishing, then pushes multi-arch images (`linux/amd64,linux/arm64`) with SBOM/provenance and verifies each canonical manifest with `docker buildx imagetools inspect`.
+  - Builds, smoke-tests (including distro/version validation, `Runner.Listener --version`, bundled Node, and `fix-work-permissions.sh`), and pushes per-architecture digests natively on `ubuntu-latest` (`linux/amd64`) and `ubuntu-24.04-arm` (`linux/arm64`) with SBOM/provenance and without QEMU, then merges multi-arch manifests with `docker buildx imagetools create` and verifies each canonical manifest with `docker buildx imagetools inspect`.
 
 ## How It Works
 

@@ -61,6 +61,7 @@ jobs:
     runs-on: ubuntu-latest
     outputs:
       matrix: ${{ steps.resolve.outputs.matrix }}
+      build_matrix: ${{ steps.resolve.outputs.build_matrix }}
       has_versions: ${{ steps.resolve.outputs.has_versions }}
       image_repo: ${{ steps.meta.outputs.image_repo }}
     steps:
@@ -122,23 +123,33 @@ jobs:
           esac
 
           export TARGET_VERSION TARGET_DISTRO TARGET_OS_VERSION SYNC_COUNT FORCE_REBUILD
-          ./scripts/resolve-versions.sh >/dev/null
+          resolved_json=$(./scripts/resolve-versions.sh)
+          build_matrix=$(jq -c -n \
+            --argjson resolved "${resolved_json}" \
+            '[
+              {arch: "amd64", platform: "linux/amd64", runner: "ubuntu-latest"},
+              {arch: "arm64", platform: "linux/arm64", runner: "ubuntu-24.04-arm"}
+            ] as $targets
+            | {
+              include: (
+                $resolved.include
+                | [ .[] as $img | $targets[] as $t | ($img + $t) ]
+              )
+            }')
+          echo "build_matrix=${build_matrix}" >> "${GITHUB_OUTPUT}"
 
-  build-and-push:
-    name: Build & Push v${{ matrix.version }} (${{ matrix.distro }} ${{ matrix.os_version }})
+  build-and-test:
+    name: Build & Test v${{ matrix.version }} (${{ matrix.distro }} ${{ matrix.os_version }} - ${{ matrix.arch }})
     needs: resolve
     if: needs.resolve.outputs.has_versions == 'true'
-    runs-on: ubuntu-latest
+    runs-on: ${{ matrix.runner }}
     strategy:
       fail-fast: false
-      max-parallel: 3
-      matrix: ${{ fromJson(needs.resolve.outputs.matrix) }}
+      max-parallel: 6
+      matrix: ${{ fromJson(needs.resolve.outputs.build_matrix) }}
     steps:
       - name: Checkout repository
         uses: actions/checkout@v7
-
-      - name: Set up QEMU
-        uses: docker/setup-qemu-action@v4
 
       - name: Set up Docker Buildx
         uses: docker/setup-buildx-action@v4
@@ -150,31 +161,31 @@ jobs:
           username: ${{ github.actor }}
           password: ${{ secrets.GITHUB_TOKEN }}
 
-      - name: Build linux/amd64 image for smoke testing
+      - name: Build ${{ matrix.platform }} image for smoke testing
         uses: docker/build-push-action@v6
         with:
           context: ./docker
           file: ./${{ matrix.dockerfile }}
-          platforms: linux/amd64
+          platforms: ${{ matrix.platform }}
           load: true
-          tags: github-runner-docker:test-${{ matrix.version }}-${{ matrix.distro }}${{ matrix.os_version }}
+          tags: github-runner-docker:test-${{ matrix.version }}-${{ matrix.distro }}${{ matrix.os_version }}-${{ matrix.arch }}
           build-args: |
             RUNNER_VERSION=${{ matrix.version }}
             ${{ matrix.os_version_arg }}=${{ matrix.os_version }}
-          cache-from: type=gha,scope=runner-${{ matrix.version }}-${{ matrix.distro }}${{ matrix.os_version }}
-          cache-to: type=gha,mode=max,scope=runner-${{ matrix.version }}-${{ matrix.distro }}${{ matrix.os_version }}
+          cache-from: type=gha,scope=runner-${{ matrix.version }}-${{ matrix.distro }}${{ matrix.os_version }}-${{ matrix.arch }}
+          cache-to: type=gha,mode=max,scope=runner-${{ matrix.version }}-${{ matrix.distro }}${{ matrix.os_version }}-${{ matrix.arch }}
 
       - name: Run smoke tests before publishing
-        run: ./scripts/smoke-test.sh "github-runner-docker:test-${{ matrix.version }}-${{ matrix.distro }}${{ matrix.os_version }}" "${{ matrix.os_version }}" "${{ matrix.distro }}"
+        run: ./scripts/smoke-test.sh "github-runner-docker:test-${{ matrix.version }}-${{ matrix.distro }}${{ matrix.os_version }}-${{ matrix.arch }}" "${{ matrix.os_version }}" "${{ matrix.distro }}"
 
-      - name: Build and push multi-arch image
+      - name: Push ${{ matrix.platform }} image by digest
+        id: build
         uses: docker/build-push-action@v6
         with:
           context: ./docker
           file: ./${{ matrix.dockerfile }}
-          platforms: linux/amd64,linux/arm64
-          push: true
-          tags: ${{ matrix.tags }}
+          platforms: ${{ matrix.platform }}
+          outputs: type=image,name=${{ needs.resolve.outputs.image_repo }},push-by-digest=true,name-canonical=true,push=true
           build-args: |
             RUNNER_VERSION=${{ matrix.version }}
             ${{ matrix.os_version_arg }}=${{ matrix.os_version }}
@@ -185,8 +196,85 @@ jobs:
             org.opencontainers.image.base.name=${{ matrix.base_image }}
           provenance: mode=max
           sbom: true
-          cache-from: type=gha,scope=runner-${{ matrix.version }}-${{ matrix.distro }}${{ matrix.os_version }}
-          cache-to: type=gha,mode=max,scope=runner-${{ matrix.version }}-${{ matrix.distro }}${{ matrix.os_version }}
+          cache-from: type=gha,scope=runner-${{ matrix.version }}-${{ matrix.distro }}${{ matrix.os_version }}-${{ matrix.arch }}
+          cache-to: type=gha,mode=max,scope=runner-${{ matrix.version }}-${{ matrix.distro }}${{ matrix.os_version }}-${{ matrix.arch }}
+
+      - name: Export image digest
+        env:
+          CANONICAL_TAG: ${{ matrix.canonical_tag }}
+          ARCH: ${{ matrix.arch }}
+          DIGEST: ${{ steps.build.outputs.digest }}
+        run: |
+          if ! [[ "${DIGEST}" =~ ^sha256:[0-9a-f]{64}$ ]]; then
+            echo "ERROR: Invalid image digest '${DIGEST}'." >&2
+            exit 1
+          fi
+          mkdir -p /tmp/digests
+          printf '%s' "${DIGEST}" > "/tmp/digests/${CANONICAL_TAG}-${ARCH}"
+
+      - name: Upload image digest
+        uses: actions/upload-artifact@v4
+        with:
+          name: digest-${{ matrix.canonical_tag }}-${{ matrix.arch }}
+          path: /tmp/digests/${{ matrix.canonical_tag }}-${{ matrix.arch }}
+          if-no-files-found: error
+          retention-days: 1
+
+  merge:
+    name: Merge & Publish v${{ matrix.version }} (${{ matrix.distro }} ${{ matrix.os_version }})
+    needs:
+      - resolve
+      - build-and-test
+    if: needs.resolve.outputs.has_versions == 'true'
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      max-parallel: 4
+      matrix: ${{ fromJson(needs.resolve.outputs.matrix) }}
+    steps:
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@v4
+
+      - name: Log in to GitHub Container Registry
+        uses: docker/login-action@v4
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Download platform digests
+        uses: actions/download-artifact@v4
+        with:
+          path: /tmp/digests
+          pattern: digest-${{ matrix.canonical_tag }}-*
+          merge-multiple: true
+
+      - name: Create and push multi-arch manifest
+        env:
+          IMAGE_REPO: ${{ needs.resolve.outputs.image_repo }}
+          CANONICAL_TAG: ${{ matrix.canonical_tag }}
+          TAGS: ${{ matrix.tags }}
+        run: |
+          DIGEST_AMD64=$(cat "/tmp/digests/${CANONICAL_TAG}-amd64")
+          DIGEST_ARM64=$(cat "/tmp/digests/${CANONICAL_TAG}-arm64")
+          for digest in "${DIGEST_AMD64}" "${DIGEST_ARM64}"; do
+            if ! [[ "${digest}" =~ ^sha256:[0-9a-f]{64}$ ]]; then
+              echo "ERROR: Invalid image digest '${digest}'." >&2
+              exit 1
+            fi
+          done
+
+          tag_args=()
+          while IFS= read -r tag; do
+            if [ -n "${tag}" ]; then
+              tag_args+=(-t "${tag}")
+            fi
+          done <<< "${TAGS}"
+
+          docker buildx imagetools create \
+            "${tag_args[@]}" \
+            "${IMAGE_REPO}@${DIGEST_AMD64}" \
+            "${IMAGE_REPO}@${DIGEST_ARM64}"
 
       - name: Verify published multi-arch manifest
         env:
