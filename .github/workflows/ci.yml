@@ -28,7 +28,7 @@ jobs:
           config: .hadolint.yaml
 
       - name: Lint Alpine Dockerfile with Hadolint
-        uses: hadolint/hadolint-action@v3.1.0
+        uses: hadolint/hadolint-action@v3.5.0
         with:
           dockerfile: docker/alpine/Dockerfile
           config: .hadolint.yaml
@@ -50,29 +50,36 @@ jobs:
           build_matrix=$(jq -c -n \
             --argjson ubuntu "${ubuntu_json}" \
             --argjson alpine "${alpine_json}" \
-            '{
+            '[
+              {arch: "amd64", platform: "linux/amd64", runner: "ubuntu-latest"},
+              {arch: "arm64", platform: "linux/arm64", runner: "ubuntu-24.04-arm"}
+            ] as $targets
+            | {
               include: (
-                ($ubuntu.versions | map({
-                  distro: "ubuntu",
-                  os_version: .,
-                  os_version_arg: "UBUNTU_VERSION",
-                  dockerfile: "docker/ubuntu/Dockerfile"
-                })) +
-                ($alpine.versions | map({
-                  distro: "alpine",
-                  os_version: .,
-                  os_version_arg: "ALPINE_VERSION",
-                  dockerfile: "docker/alpine/Dockerfile"
-                }))
+                (
+                  ($ubuntu.versions | map({
+                    distro: "ubuntu",
+                    os_version: .,
+                    os_version_arg: "UBUNTU_VERSION",
+                    dockerfile: "docker/ubuntu/Dockerfile"
+                  })) +
+                  ($alpine.versions | map({
+                    distro: "alpine",
+                    os_version: .,
+                    os_version_arg: "ALPINE_VERSION",
+                    dockerfile: "docker/alpine/Dockerfile"
+                  }))
+                )
+                | [ .[] as $img | $targets[] as $t | ($img + $t) ]
               )
             }')
           echo "Resolved CI matrix: ${build_matrix}"
           echo "build_matrix=${build_matrix}" >> "${GITHUB_OUTPUT}"
 
   build-and-test:
-    name: Build & Smoke Test (${{ matrix.distro }} ${{ matrix.os_version }})
+    name: Build & Smoke Test (${{ matrix.distro }} ${{ matrix.os_version }} - ${{ matrix.arch }})
     needs: lint
-    runs-on: ubuntu-latest
+    runs-on: ${{ matrix.runner }}
     strategy:
       fail-fast: false
       matrix: ${{ fromJson(needs.lint.outputs.build_matrix) }}
@@ -83,18 +90,18 @@ jobs:
       - name: Set up Docker Buildx
         uses: docker/setup-buildx-action@v4
 
-      - name: Build image (linux/amd64)
+      - name: Build image (${{ matrix.platform }})
         uses: docker/build-push-action@v6
         with:
           context: ./docker
           file: ./${{ matrix.dockerfile }}
-          platforms: linux/amd64
+          platforms: ${{ matrix.platform }}
           load: true
-          tags: github-runner-docker:ci-${{ matrix.distro }}${{ matrix.os_version }}
+          tags: github-runner-docker:ci-${{ matrix.distro }}${{ matrix.os_version }}-${{ matrix.arch }}
           build-args: |
             ${{ matrix.os_version_arg }}=${{ matrix.os_version }}
-          cache-from: type=gha,scope=ci-${{ matrix.distro }}-${{ matrix.os_version }}
-          cache-to: type=gha,mode=max,scope=ci-${{ matrix.distro }}-${{ matrix.os_version }}
+          cache-from: type=gha,scope=ci-${{ matrix.distro }}-${{ matrix.os_version }}-${{ matrix.arch }}
+          cache-to: type=gha,mode=max,scope=ci-${{ matrix.distro }}-${{ matrix.os_version }}-${{ matrix.arch }}
 
       - name: Run smoke tests
-        run: ./scripts/smoke-test.sh "github-runner-docker:ci-${{ matrix.distro }}${{ matrix.os_version }}" "${{ matrix.os_version }}" "${{ matrix.distro }}"
+        run: ./scripts/smoke-test.sh "github-runner-docker:ci-${{ matrix.distro }}${{ matrix.os_version }}-${{ matrix.arch }}" "${{ matrix.os_version }}" "${{ matrix.distro }}"

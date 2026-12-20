@@ -18,7 +18,7 @@ docker run --rm \
     --entrypoint /bin/bash "${IMAGE}" -ceu '
     # shellcheck disable=SC1091
     source /etc/os-release
-    echo "OS: ${PRETTY_NAME}"
+    echo "OS: ${PRETTY_NAME} ($(uname -m))"
     if [ -n "${EXPECTED_DISTRO}" ] && [ "${ID:-}" != "${EXPECTED_DISTRO}" ]; then
         echo "ERROR: Expected distro ID=${EXPECTED_DISTRO}, got ${ID:-unknown}." >&2
         exit 1
