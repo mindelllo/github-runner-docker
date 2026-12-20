@@ -1,13 +1,14 @@
 # GitHub Actions Runner (Docker)
 
-Multi-architecture (`linux/amd64` and `linux/arm64`) Docker images for self-hosted [GitHub Actions](https://docs.github.com/en/actions/hosting-your-own-runners) runners, published automatically to **GitHub Container Registry (`ghcr.io/mindelllo/github-runner-docker`)** for every stable release of `actions/runner` across all **active Ubuntu LTS releases** (currently `26.04` default, `24.04`, and `22.04`).
+Multi-architecture (`linux/amd64` and `linux/arm64`) Docker images for self-hosted [GitHub Actions](https://docs.github.com/en/actions/hosting-your-own-runners) runners, published automatically to **GitHub Container Registry (`ghcr.io/mindelllo/github-runner-docker`)** for every stable release of `actions/runner` across all **active Ubuntu LTS releases** (currently `26.04` default, `24.04`, and `22.04`) and **active Alpine Linux branches** (currently `3.25` default, `3.24`, `3.23`, and `3.22`).
 
-Built on minimal Ubuntu LTS images — no language or mobile toolchains are pre-installed, so each workflow installs exactly what it needs.
+Built on minimal Ubuntu LTS and Alpine Linux images — no language or mobile toolchains are pre-installed, so each workflow installs exactly what it needs.
 
 ## Features
 
-- **Multi-Ubuntu LTS matrix (dynamic)**: Active Ubuntu LTS releases are discovered automatically from [endoflife.date](https://endoflife.date/api/ubuntu.json) (only releases with `lts: true` in active standard support) with a Docker CE APT repository readiness check so day-0 releases never break publishing.
-- **Extensible distro layout**: Dockerfiles live under `docker/<distro>/` (starting with `docker/ubuntu/Dockerfile`) while sharing runtime scripts in `docker/scripts/`.
+- **Multi-distro dynamic matrix**: Active Ubuntu LTS releases are discovered automatically from [endoflife.date](https://endoflife.date/api/ubuntu.json) (with a Docker CE APT repository readiness check), and active Alpine Linux branches are discovered from [endoflife.date](https://endoflife.date/api/alpine.json) (with `community` repository readiness checks for `x86_64` and `aarch64`), so day-0 releases never break publishing.
+- **Extensible distro layout**: Dockerfiles live under `docker/<distro>/` (`docker/ubuntu/Dockerfile` and `docker/alpine/Dockerfile`) while sharing runtime scripts in `docker/scripts/`.
+- **Alpine compatibility layer**: Uses the official `actions/runner` tarball with `gcompat` and `.NET` runtime libraries (`icu-libs`, `krb5-libs`, `libgcc`, `libintl`, `libssl3`, `libstdc++`, `zlib`) plus GNU utilities (`coreutils`, `findutils`, `shadow`, `musl-utils`) for parity with shared scripts. Each bundled `externals/node*/bin/node` binary is wrapped with a POSIX dispatcher (`docker/scripts/alpine-node-wrapper.sh`) that runs the musl Node runtime on Alpine (`node*_alpine` on `amd64`, Alpine `nodejs` on `arm64`) while preserving `node.glibc` for glibc `container:` jobs. Runtime execution of `Runner.Listener --version` and the bundled Node runtime are verified during smoke tests before publishing.
 - **Pre-built multi-arch images**: Automatically built and published to GHCR for `linux/amd64` and `linux/arm64` with OCI labels, SBOM, and BuildKit provenance attestations.
 - **Automated release tracking**: A scheduled CI/CD workflow checks `actions/runner` and Ubuntu LTS releases every 6 hours and publishes new combinations with safe semantic tags.
 - **Scalable self-hosted runners**: Run one or multiple runner replicas with Docker Compose (`GHA_REPLICAS`).
@@ -70,23 +71,31 @@ Images are published to `ghcr.io/mindelllo/github-runner-docker` for `linux/amd6
 
 The newest active and ready Ubuntu LTS release (currently **`26.04`**) is the **default** and receives both qualified (`-ubuntu26.04`) and unprefixed tags (`latest`, `2`, `2.339`, `2.339.1`). Older active LTS releases (`24.04`, `22.04`) receive `-ubuntu<X.Y>` and rolling `ubuntu<X.Y>` tags only.
 
-| `actions/runner` | Ubuntu LTS | Tags Published |
+The newest active and ready Alpine Linux branch (currently **`3.25`**) receives both branch-qualified (`-alpine3.25`) and `-alpine`/`alpine` alias tags. Older active Alpine branches (`3.24`, `3.23`, `3.22`) receive `-alpine<X.Y>` and rolling `alpine<X.Y>` tags only. Alpine **never** overwrites `latest` or unprefixed tags.
+
+| `actions/runner` | Distro & Version | Tags Published |
 | --- | --- | --- |
-| `2.339.1` (latest) | **`26.04` (default)** | `2.339.1-ubuntu26.04`, `2.339-ubuntu26.04`, `2-ubuntu26.04`, `ubuntu26.04`, `2.339.1`, `2.339`, `2`, `latest` |
-| `2.339.1` (latest) | `24.04` | `2.339.1-ubuntu24.04`, `2.339-ubuntu24.04`, `2-ubuntu24.04`, `ubuntu24.04` |
-| `2.339.1` (latest) | `22.04` | `2.339.1-ubuntu22.04`, `2.339-ubuntu22.04`, `2-ubuntu22.04`, `ubuntu22.04` |
-| `2.339.0` (older patch) | **`26.04` (default)** | `2.339.0-ubuntu26.04`, `2.339.0` |
-| `2.339.0` (older patch) | `24.04` | `2.339.0-ubuntu24.04` |
-| `2.338.2` (minor tip) | **`26.04` (default)** | `2.338.2-ubuntu26.04`, `2.338-ubuntu26.04`, `2.338.2`, `2.338` |
-| `2.338.2` (minor tip) | `24.04` | `2.338.2-ubuntu24.04`, `2.338-ubuntu24.04` |
+| `2.339.1` (latest) | **Ubuntu `26.04` (default)** | `2.339.1-ubuntu26.04`, `2.339-ubuntu26.04`, `2-ubuntu26.04`, `ubuntu26.04`, `2.339.1`, `2.339`, `2`, `latest` |
+| `2.339.1` (latest) | Ubuntu `24.04` | `2.339.1-ubuntu24.04`, `2.339-ubuntu24.04`, `2-ubuntu24.04`, `ubuntu24.04` |
+| `2.339.1` (latest) | Ubuntu `22.04` | `2.339.1-ubuntu22.04`, `2.339-ubuntu22.04`, `2-ubuntu22.04`, `ubuntu22.04` |
+| `2.339.1` (latest) | **Alpine `3.25` (default Alpine)** | `2.339.1-alpine3.25`, `2.339-alpine3.25`, `2-alpine3.25`, `alpine3.25`, `2.339.1-alpine`, `2.339-alpine`, `2-alpine`, `alpine` |
+| `2.339.1` (latest) | Alpine `3.24` | `2.339.1-alpine3.24`, `2.339-alpine3.24`, `2-alpine3.24`, `alpine3.24` |
+| `2.339.0` (older patch) | **Ubuntu `26.04` (default)** | `2.339.0-ubuntu26.04`, `2.339.0` |
+| `2.339.0` (older patch) | Ubuntu `24.04` | `2.339.0-ubuntu24.04` |
+| `2.339.0` (older patch) | **Alpine `3.25` (default Alpine)** | `2.339.0-alpine3.25`, `2.339.0-alpine` |
+| `2.338.2` (minor tip) | **Ubuntu `26.04` (default)** | `2.338.2-ubuntu26.04`, `2.338-ubuntu26.04`, `2.338.2`, `2.338` |
+| `2.338.2` (minor tip) | **Alpine `3.25` (default Alpine)** | `2.338.2-alpine3.25`, `2.338-alpine3.25`, `2.338.2-alpine`, `2.338-alpine` |
 
 Common `.env` pinning examples:
 
 - `RUNNER_VERSION=latest` — latest runner on the default Ubuntu LTS (`26.04`)
 - `RUNNER_VERSION=ubuntu24.04` — latest runner on Ubuntu 24.04 LTS
 - `RUNNER_VERSION=2.339.1-ubuntu22.04` — exact runner and Ubuntu 22.04 LTS pin
+- `RUNNER_VERSION=alpine` — latest runner on the default Alpine branch (`3.25`)
+- `RUNNER_VERSION=alpine3.24` — latest runner on Alpine 3.24
+- `RUNNER_VERSION=2.339.1-alpine3.25` — exact runner and Alpine 3.25 pin
 
-Backfilling or manually rebuilding an older runner version or non-default LTS never overwrites `latest` or unprefixed tags.
+Backfilling or manually rebuilding an older runner version, non-default LTS, or Alpine image never overwrites `latest` or unprefixed tags.
 
 ## Configuration
 
@@ -94,8 +103,9 @@ Backfilling or manually rebuilding an older runner version or non-default LTS ne
 | --- | --- | --- | --- |
 | `RUNNER_IMAGE` | No | `ghcr.io/mindelllo/github-runner-docker` | Container image repository used by `docker-compose.yml`. |
 | `RUNNER_VERSION` | No | `latest` | Image tag to pull (or `RUNNER_VERSION` build arg when using `docker-compose.build.yml`). |
-| `RUNNER_DISTRO` | No | `ubuntu` | Subdirectory under `docker/` used by `docker-compose.build.yml`. |
+| `RUNNER_DISTRO` | No | `ubuntu` | Subdirectory under `docker/` (`ubuntu` or `alpine`) used by `docker-compose.build.yml`. |
 | `UBUNTU_VERSION` | No | `26.04` | Ubuntu LTS base version build arg used by `docker-compose.build.yml`. |
+| `ALPINE_VERSION` | No | `3.25` | Alpine Linux base version build arg used by `docker-compose.build.yml`. |
 | `TOKEN` | Yes | — | GitHub PAT used to request runner registration and removal tokens. Never printed to logs. |
 | `REPO` | Yes (unless `ORG` is set) | — | Target repository in `owner/repo` format. |
 | `ORG` | No | — | Target GitHub organization name. Takes precedence over `REPO` if both are set. |
@@ -128,23 +138,32 @@ Use [docker-compose.build.yml](docker-compose.build.yml) to build from the isola
 
 ```bash
 UBUNTU_VERSION=24.04 docker compose -f docker-compose.yml -f docker-compose.build.yml up -d --build
+RUNNER_DISTRO=alpine ALPINE_VERSION=3.25 docker compose -f docker-compose.yml -f docker-compose.build.yml up -d --build
 ```
 
-Build and run the automated smoke test for any active Ubuntu LTS version:
+Build and run the automated smoke test for any active Ubuntu LTS or Alpine version:
 
 ```bash
 docker build \
   --build-arg UBUNTU_VERSION=26.04 \
   -t github-runner-docker:smoke-ubuntu26.04 \
   -f docker/ubuntu/Dockerfile ./docker
-./scripts/smoke-test.sh github-runner-docker:smoke-ubuntu26.04 26.04
+./scripts/smoke-test.sh github-runner-docker:smoke-ubuntu26.04 26.04 ubuntu
+
+docker build \
+  --build-arg ALPINE_VERSION=3.25 \
+  -t github-runner-docker:smoke-alpine3.25 \
+  -f docker/alpine/Dockerfile ./docker
+./scripts/smoke-test.sh github-runner-docker:smoke-alpine3.25 3.25 alpine
 ```
 
-Preview which Ubuntu LTS releases and build matrix items the CI/CD pipeline would resolve:
+Preview which OS versions and build matrix items the CI/CD pipeline would resolve:
 
 ```bash
 ./scripts/resolve-ubuntu-lts.sh
+./scripts/resolve-alpine.sh
 IMAGE_REPO=ghcr.io/mindelllo/github-runner-docker SYNC_COUNT=2 DRY_RUN=true ./scripts/resolve-versions.sh
+IMAGE_REPO=ghcr.io/mindelllo/github-runner-docker TARGET_DISTRO=alpine SYNC_COUNT=1 DRY_RUN=true ./scripts/resolve-versions.sh
 ```
 
 ## Repository Structure
@@ -154,19 +173,23 @@ IMAGE_REPO=ghcr.io/mindelllo/github-runner-docker SYNC_COUNT=2 DRY_RUN=true ./sc
 ├── .github/
 │   ├── dependabot.yml                 # Weekly updates for GitHub Actions
 │   └── workflows/
-│       ├── ci.yml                     # Lint + multi-LTS build & smoke-test matrix
-│       └── publish.yml                # Automated runner × Ubuntu LTS sync & GHCR publish
+│       ├── ci.yml                     # Lint + multi-distro build & smoke-test matrix
+│       └── publish.yml                # Automated runner × (Ubuntu LTS + Alpine) sync & GHCR publish
 ├── docker/
 │   ├── .dockerignore                  # Shared isolated build context
+│   ├── alpine/
+│   │   └── Dockerfile                 # Multi-arch Alpine Dockerfile (ARG ALPINE_VERSION, gcompat + .NET libs)
 │   ├── scripts/                       # Shared runtime scripts across distros
+│   │   ├── alpine-node-wrapper.sh     # POSIX Node dispatcher (musl on Alpine, node.glibc in glibc containers)
 │   │   ├── fix-work-permissions.sh    # Job hook normalizing _work ownership
 │   │   └── start.sh                   # Hardened entrypoint (Docker socket sync, gosu, API registration)
 │   └── ubuntu/
 │       └── Dockerfile                 # Multi-arch Ubuntu LTS Dockerfile (ARG UBUNTU_VERSION)
 ├── scripts/
+│   ├── resolve-alpine.sh              # Discovers active Alpine versions via endoflife.date + community APKINDEX readiness
 │   ├── resolve-ubuntu-lts.sh          # Discovers active Ubuntu LTS versions via endoflife.date + Docker CE readiness
-│   ├── resolve-versions.sh            # Builds runner × Ubuntu LTS matrix and computes safe tags
-│   └── smoke-test.sh                  # Verifies OS version, tools, runner binary, glibc Node, and entrypoint
+│   ├── resolve-versions.sh            # Builds runner × distro matrix and computes safe tags
+│   └── smoke-test.sh                  # Verifies OS version, tools, Runner.Listener, glibc Node, work hook, and entrypoint
 ├── docker-compose.yml                 # Production compose consuming GHCR images
 ├── docker-compose.build.yml           # Local build override
 └── .env.example                       # Environment template
@@ -174,12 +197,12 @@ IMAGE_REPO=ghcr.io/mindelllo/github-runner-docker SYNC_COUNT=2 DRY_RUN=true ./sc
 
 ## CI/CD Pipelines
 
-- **[.github/workflows/ci.yml](.github/workflows/ci.yml)**: Runs on pull requests to `main` and pushes to non-`main` branches. Runs Hadolint (`docker/ubuntu/Dockerfile`), ShellCheck, `docker compose config --quiet`, resolves active Ubuntu LTS versions, and builds/smoke-tests `linux/amd64` for every active LTS.
+- **[.github/workflows/ci.yml](.github/workflows/ci.yml)**: Runs on pull requests to `main` and pushes to non-`main` branches. Runs Hadolint (`docker/ubuntu/Dockerfile` and `docker/alpine/Dockerfile`), ShellCheck, `docker compose config --quiet` (including `RUNNER_DISTRO=alpine`), resolves active Ubuntu LTS and Alpine Linux versions, and builds/smoke-tests `linux/amd64` for every active distro version.
 - **[.github/workflows/publish.yml](.github/workflows/publish.yml)**:
-  - **Schedule (`0 */6 * * *`)**: Resolves active Ubuntu LTS versions and the latest `actions/runner` stable releases (default `3`, configurable via repository variable `SYNC_VERSIONS_COUNT`), then builds/pushes any missing `X.Y.Z-ubuntuYY.MM` variant in GHCR.
-  - **Push to `main`** (changes under `docker/**`, `publish.yml`, `resolve-ubuntu-lts.sh`, `resolve-versions.sh`, or `smoke-test.sh`): Force-rebuilds the latest active runner version(s) (default `1`, configurable via `ACTIVE_REBUILD_COUNT`) across all active Ubuntu LTS releases.
-  - **Manual (`workflow_dispatch`)**: Supports optional `runner_version`, `ubuntu_version`, `sync_count`, and `force_rebuild` inputs.
-  - Runs smoke tests on `linux/amd64` (including Ubuntu `VERSION_ID` validation) before publishing, then pushes multi-arch images (`linux/amd64,linux/arm64`) with SBOM/provenance and verifies each canonical manifest with `docker buildx imagetools inspect`.
+  - **Schedule (`0 */6 * * *`)**: Resolves active Ubuntu LTS releases, active Alpine branches, and the latest `actions/runner` stable releases (default `3`, configurable via repository variable `SYNC_VERSIONS_COUNT`), then builds/pushes any missing `X.Y.Z-<distro><os_version>` variant in GHCR.
+  - **Push to `main`** (changes under `docker/**`, `publish.yml`, `resolve-ubuntu-lts.sh`, `resolve-alpine.sh`, `resolve-versions.sh`, or `smoke-test.sh`): Force-rebuilds the latest active runner version(s) (default `1`, configurable via `ACTIVE_REBUILD_COUNT`) across all active Ubuntu LTS and Alpine releases.
+  - **Manual (`workflow_dispatch`)**: Supports optional `runner_version`, `distro` (`all`, `ubuntu`, `alpine`), `os_version`, `sync_count`, and `force_rebuild` inputs.
+  - Runs smoke tests on `linux/amd64` (including distro/version validation, `Runner.Listener --version`, bundled Node, and `fix-work-permissions.sh`) before publishing, then pushes multi-arch images (`linux/amd64,linux/arm64`) with SBOM/provenance and verifies each canonical manifest with `docker buildx imagetools inspect`.
 
 ## How It Works
 

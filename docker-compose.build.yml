@@ -5,4 +5,5 @@ services:
       dockerfile: ${RUNNER_DISTRO:-ubuntu}/Dockerfile
       args:
         UBUNTU_VERSION: ${UBUNTU_VERSION:-26.04}
+        ALPINE_VERSION: ${ALPINE_VERSION:-3.25}
         RUNNER_VERSION: ${RUNNER_VERSION:-2.339.1}

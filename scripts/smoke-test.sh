@@ -1,25 +1,38 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-if [ "$#" -lt 1 ] || [ "$#" -gt 2 ] || [ -z "${1:-}" ]; then
-    echo "Usage: $0 <image-ref> [expected-ubuntu-version]" >&2
+if [ "$#" -lt 1 ] || [ "$#" -gt 3 ] || [ -z "${1:-}" ]; then
+    echo "Usage: $0 <image-ref> [expected-os-version] [expected-distro]" >&2
     exit 1
 fi
 
 IMAGE="$1"
-EXPECTED_UBUNTU_VERSION="${2:-}"
+EXPECTED_OS_VERSION="${2:-}"
+EXPECTED_DISTRO="${3:-}"
 
 echo "Running smoke tests against ${IMAGE}..."
 
 docker run --rm \
-    -e EXPECTED_UBUNTU_VERSION="${EXPECTED_UBUNTU_VERSION}" \
+    -e EXPECTED_OS_VERSION="${EXPECTED_OS_VERSION}" \
+    -e EXPECTED_DISTRO="${EXPECTED_DISTRO}" \
     --entrypoint /bin/bash "${IMAGE}" -ceu '
     # shellcheck disable=SC1091
     source /etc/os-release
     echo "OS: ${PRETTY_NAME}"
-    if [ -n "${EXPECTED_UBUNTU_VERSION}" ] && [ "${VERSION_ID:-}" != "${EXPECTED_UBUNTU_VERSION}" ]; then
-        echo "ERROR: Expected Ubuntu VERSION_ID=${EXPECTED_UBUNTU_VERSION}, got ${VERSION_ID:-unknown}." >&2
+    if [ -n "${EXPECTED_DISTRO}" ] && [ "${ID:-}" != "${EXPECTED_DISTRO}" ]; then
+        echo "ERROR: Expected distro ID=${EXPECTED_DISTRO}, got ${ID:-unknown}." >&2
         exit 1
+    fi
+    if [ -n "${EXPECTED_OS_VERSION}" ]; then
+        if [ "${ID:-}" = "alpine" ]; then
+            if [[ "${VERSION_ID:-}" != "${EXPECTED_OS_VERSION}" && "${VERSION_ID:-}" != "${EXPECTED_OS_VERSION}."* ]]; then
+                echo "ERROR: Expected Alpine VERSION_ID matching ${EXPECTED_OS_VERSION}, got ${VERSION_ID:-unknown}." >&2
+                exit 1
+            fi
+        elif [ "${VERSION_ID:-}" != "${EXPECTED_OS_VERSION}" ]; then
+            echo "ERROR: Expected OS VERSION_ID=${EXPECTED_OS_VERSION}, got ${VERSION_ID:-unknown}." >&2
+            exit 1
+        fi
     fi
 
     test -x /usr/local/bin/start.sh
@@ -33,11 +46,25 @@ docker run --rm \
     gosu --version
     unzip -v >/dev/null
     curl --version | head -n 1
+    command -v getent usermod groupadd groupmod >/dev/null
 
     id runner
     gosu runner sudo -n true
 
+    # Verify fix-work-permissions.sh handles GNU find flags and normalizes ownership/mode
+    smoke_base=/tmp/smoke-base
+    smoke_dir="${smoke_base}/test-host"
+    rm -rf "${smoke_base}"
+    mkdir -p "${smoke_dir}/_work/subdir"
+    chmod 0555 "${smoke_dir}/_work/subdir"
+    RUNNER_BASE_DIR="${smoke_base}" RUNNER_DIR="${smoke_dir}" gosu runner /usr/local/libexec/actions-runner/fix-work-permissions.sh
+    test "$(stat -c "%U:%G" "${smoke_dir}/_work/subdir")" = "runner:runner"
+    test -r "${smoke_dir}/_work/subdir" && test -w "${smoke_dir}/_work/subdir" && test -x "${smoke_dir}/_work/subdir"
+    rm -rf "${smoke_base}"
+
     test -x /opt/actions-runner-image/bin/Runner.Listener
+    runner_version=$(/opt/actions-runner-image/bin/Runner.Listener --version)
+    echo "Runner.Listener version: ${runner_version}"
 
     node_bin=$(find /opt/actions-runner-image/externals -maxdepth 3 -path "*/node*/bin/node" ! -path "*_alpine*" -type f -executable | sort -V | tail -n 1 || true)
     if [ -z "${node_bin}" ]; then
@@ -46,6 +73,10 @@ docker run --rm \
     fi
     node_version=$("${node_bin}" --version)
     echo "Found bundled Node runtime: ${node_bin} (${node_version})"
+    if [ "${ID:-}" = "alpine" ]; then
+        test -x "${node_bin}.glibc"
+        echo "Preserved glibc Node binary for container jobs: ${node_bin}.glibc"
+    fi
 '
 
 TMP_VOL="gha-runner-smoke-$(date +%s)-$$"
