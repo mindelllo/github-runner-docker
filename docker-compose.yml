@@ -5,6 +5,10 @@ services:
     env_file:
       - path: .env
         required: false
+    cap_add:
+      - NET_ADMIN
+    devices:
+      - /dev/net/tun:/dev/net/tun
     environment:
       - RUNNER_BASE_DIR=${RUNNER_BASE_DIR:-/opt/actions-runner}
     volumes:
