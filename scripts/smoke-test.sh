@@ -46,6 +46,8 @@ docker run --rm \
     gosu --version
     unzip -v >/dev/null
     curl --version | head -n 1
+    ssh -V
+    command -v sftp >/dev/null
     command -v getent usermod groupadd groupmod >/dev/null
 
     id runner

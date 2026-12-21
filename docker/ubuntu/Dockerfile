@@ -25,6 +25,7 @@ RUN apt-get update \
         gnupg \
         gosu \
         jq \
+        openssh-client \
         unzip \
         sudo \
     && rm -rf /var/lib/apt/lists/*

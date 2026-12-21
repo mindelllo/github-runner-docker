@@ -32,6 +32,7 @@ RUN apk add --no-cache \
         libstdc++ \
         musl-utils \
         nodejs \
+        openssh-client \
         shadow \
         sudo \
         tar \
