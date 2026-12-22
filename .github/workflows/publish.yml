@@ -12,6 +12,7 @@ on:
       - 'scripts/resolve-ubuntu-lts.sh'
       - 'scripts/resolve-alpine.sh'
       - 'scripts/resolve-versions.sh'
+      - 'scripts/cleanup-eol-tags.sh'
       - 'scripts/smoke-test.sh'
   workflow_dispatch:
     inputs:
@@ -44,6 +45,11 @@ on:
         required: false
         type: boolean
         default: false
+      cleanup_eol:
+        description: 'Remove GHCR package versions belonging to end-of-life distro versions.'
+        required: false
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -63,6 +69,8 @@ jobs:
       matrix: ${{ steps.resolve.outputs.matrix }}
       build_matrix: ${{ steps.resolve.outputs.build_matrix }}
       has_versions: ${{ steps.resolve.outputs.has_versions }}
+      eol_variants: ${{ steps.resolve.outputs.eol_variants }}
+      has_eol_cleanup: ${{ steps.resolve.outputs.has_eol_cleanup }}
       image_repo: ${{ steps.meta.outputs.image_repo }}
     steps:
       - name: Checkout repository
@@ -73,16 +81,6 @@ jobs:
         run: |
           image_repo="ghcr.io/$(echo "${GITHUB_REPOSITORY}" | tr '[:upper:]' '[:lower:]')"
           echo "image_repo=${image_repo}" >> "${GITHUB_OUTPUT}"
-
-      - name: Set up Docker Buildx
-        uses: docker/setup-buildx-action@v4
-
-      - name: Log in to GitHub Container Registry
-        uses: docker/login-action@v4
-        with:
-          registry: ghcr.io
-          username: ${{ github.actor }}
-          password: ${{ secrets.GITHUB_TOKEN }}
 
       - name: Determine versions to build
         id: resolve
@@ -95,6 +93,7 @@ jobs:
           INPUT_OS_VERSION: ${{ inputs.os_version }}
           INPUT_SYNC_COUNT: ${{ inputs.sync_count }}
           INPUT_FORCE_REBUILD: ${{ inputs.force_rebuild }}
+          INPUT_CLEANUP_EOL: ${{ inputs.cleanup_eol }}
           VAR_SYNC_VERSIONS_COUNT: ${{ vars.SYNC_VERSIONS_COUNT }}
           VAR_ACTIVE_REBUILD_COUNT: ${{ vars.ACTIVE_REBUILD_COUNT }}
         run: |
@@ -105,6 +104,7 @@ jobs:
               TARGET_OS_VERSION="${INPUT_OS_VERSION}"
               SYNC_COUNT="${INPUT_SYNC_COUNT:-3}"
               FORCE_REBUILD="${INPUT_FORCE_REBUILD:-false}"
+              CHECK_EOL="${INPUT_CLEANUP_EOL:-false}"
               ;;
             push)
               TARGET_VERSION=""
@@ -112,6 +112,7 @@ jobs:
               TARGET_OS_VERSION=""
               SYNC_COUNT="${VAR_ACTIVE_REBUILD_COUNT:-1}"
               FORCE_REBUILD="true"
+              CHECK_EOL="false"
               ;;
             *)
               TARGET_VERSION=""
@@ -119,11 +120,16 @@ jobs:
               TARGET_OS_VERSION=""
               SYNC_COUNT="${VAR_SYNC_VERSIONS_COUNT:-3}"
               FORCE_REBUILD="false"
+              CHECK_EOL="true"
               ;;
           esac
 
-          export TARGET_VERSION TARGET_DISTRO TARGET_OS_VERSION SYNC_COUNT FORCE_REBUILD
-          resolved_json=$(./scripts/resolve-versions.sh)
+          export TARGET_VERSION TARGET_DISTRO TARGET_OS_VERSION SYNC_COUNT FORCE_REBUILD CHECK_EOL
+          resolve_out=$(mktemp)
+          trap 'rm -f "${resolve_out}"' EXIT
+          resolved_json=$(GITHUB_OUTPUT="${resolve_out}" ./scripts/resolve-versions.sh)
+          cat "${resolve_out}" >> "${GITHUB_OUTPUT}"
+
           build_matrix=$(jq -c -n \
             --argjson resolved "${resolved_json}" \
             '[
@@ -137,6 +143,31 @@ jobs:
               )
             }')
           echo "build_matrix=${build_matrix}" >> "${GITHUB_OUTPUT}"
+
+          if [ -n "${GITHUB_STEP_SUMMARY:-}" ]; then
+            read_out() {
+              grep "^${1}=" "${resolve_out}" | tail -n 1 | cut -d'=' -f2- || true
+            }
+            latest_runner=$(read_out latest_runner)
+            ubuntu_versions=$(read_out ubuntu_versions)
+            alpine_versions=$(read_out alpine_versions)
+            has_versions=$(read_out has_versions)
+            eol_variants=$(read_out eol_variants)
+            has_eol_cleanup=$(read_out has_eol_cleanup)
+            queued_count=$(jq '.include | length' <<< "${resolved_json}")
+            {
+              echo "### Publish Snapshot & Decision"
+              echo ""
+              echo "- **Event:** \`${EVENT_NAME}\`"
+              echo "- **Latest \`actions/runner\`:** \`${latest_runner}\`"
+              echo "- **Active Ubuntu LTS:** \`${ubuntu_versions}\`"
+              echo "- **Active Alpine:** \`${alpine_versions}\`"
+              echo "- **Queued builds:** ${queued_count} (\`has_versions=${has_versions}\`)"
+              echo "- **EOL cleanup check:** \`CHECK_EOL=${CHECK_EOL}\`"
+              echo "- **EOL variants detected:** \`${eol_variants}\` (\`has_eol_cleanup=${has_eol_cleanup}\`)"
+              echo ""
+            } >> "${GITHUB_STEP_SUMMARY}"
+          fi
 
   build-and-test:
     name: Build & Test v${{ matrix.version }} (${{ matrix.distro }} ${{ matrix.os_version }} - ${{ matrix.arch }})
@@ -284,3 +315,28 @@ jobs:
           echo "${manifest}"
           grep -q "linux/amd64" <<< "${manifest}"
           grep -q "linux/arm64" <<< "${manifest}"
+
+  cleanup-eol:
+    name: Clean Up EOL Distro Tags
+    needs:
+      - resolve
+      - build-and-test
+      - merge
+    if: >-
+      always() &&
+      needs.resolve.result == 'success' &&
+      needs.resolve.outputs.has_eol_cleanup == 'true' &&
+      (needs.build-and-test.result == 'success' || needs.build-and-test.result == 'skipped') &&
+      (needs.merge.result == 'success' || needs.merge.result == 'skipped')
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v7
+
+      - name: Delete GHCR versions for EOL distro variants
+        env:
+          IMAGE_REPO: ${{ needs.resolve.outputs.image_repo }}
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          EOL_VARIANTS: ${{ needs.resolve.outputs.eol_variants }}
+          DRY_RUN: 'false'
+        run: ./scripts/cleanup-eol-tags.sh

@@ -7,6 +7,7 @@ SKIP_READINESS_CHECK="${SKIP_READINESS_CHECK:-false}"
 GITHUB_OUTPUT="${GITHUB_OUTPUT:-}"
 
 ready_versions=()
+eol_versions=()
 
 if [ -n "${ALPINE_VERSIONS}" ]; then
     echo "Using explicit ALPINE_VERSIONS override: ${ALPINE_VERSIONS}" >&2
@@ -78,6 +79,22 @@ else
         echo "Active Alpine release ready: ${ver}" >&2
         ready_versions+=("${ver}")
     done <<< "${discovered}"
+
+    eol_discovered=$(printf '%s' "${EOL_JSON}" | jq -r --arg today "${TODAY}" '
+        [
+            .[]
+            | select((.eol == true) or ((.eol | type) == "string" and .eol < $today))
+            | select((.cycle | type) == "string" and (.cycle | test("^[0-9]+\\.[0-9]+$")))
+            | .cycle
+        ]
+        | unique
+        | sort_by(split(".") | map(tonumber))
+        | reverse
+        | .[]
+    ')
+    if [ -n "${eol_discovered}" ]; then
+        mapfile -t eol_versions <<< "${eol_discovered}"
+    fi
 fi
 
 if [ "${#ready_versions[@]}" -eq 0 ]; then
@@ -102,7 +119,12 @@ if [ -n "${DEFAULT_ALPINE_VERSION}" ]; then
 fi
 
 versions_json=$(printf '%s\n' "${ready_versions[@]}" | jq -R -s -c 'split("\n") | map(select(length > 0))')
-output_json=$(jq -c --arg default "${default_alpine}" --argjson versions "${versions_json}" '{"default": $default, "versions": $versions}' <<< '{}')
+if [ "${#eol_versions[@]}" -gt 0 ]; then
+    eol_versions_json=$(printf '%s\n' "${eol_versions[@]}" | jq -R -s -c --argjson active "${versions_json}" 'split("\n") | map(select(length > 0)) | . - $active')
+else
+    eol_versions_json='[]'
+fi
+output_json=$(jq -c --arg default "${default_alpine}" --argjson versions "${versions_json}" --argjson eol_versions "${eol_versions_json}" '{"default": $default, "versions": $versions, "eol_versions": $eol_versions}' <<< '{}')
 alpine_matrix_json=$(jq -c --argjson versions "${versions_json}" '{"alpine_version": $versions}' <<< '{}')
 
 echo "Resolved Alpine Linux versions: ${ready_versions[*]} (default=${default_alpine})" >&2
@@ -112,6 +134,7 @@ if [ -n "${GITHUB_OUTPUT}" ]; then
         echo "default_alpine=${default_alpine}"
         echo "alpine_versions=${versions_json}"
         echo "alpine_matrix=${alpine_matrix_json}"
+        echo "eol_alpine_versions=${eol_versions_json}"
     } >> "${GITHUB_OUTPUT}"
 fi
 

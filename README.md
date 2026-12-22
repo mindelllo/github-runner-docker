@@ -12,7 +12,7 @@ Built on minimal Ubuntu LTS and Alpine Linux images — no language or mobile to
 - **Extensible distro layout**: Dockerfiles live under `docker/<distro>/` (`docker/ubuntu/Dockerfile` and `docker/alpine/Dockerfile`) while sharing runtime scripts in `docker/scripts/`.
 - **Alpine compatibility layer**: Uses the official `actions/runner` tarball with `gcompat` and `.NET` runtime libraries (`icu-libs`, `krb5-libs`, `libgcc`, `libintl`, `libssl3`, `libstdc++`, `zlib`) plus GNU utilities (`coreutils`, `findutils`, `shadow`, `musl-utils`) for parity with shared scripts. Each bundled `externals/node*/bin/node` binary is wrapped with a POSIX dispatcher (`docker/scripts/alpine-node-wrapper.sh`) that runs the musl Node runtime on Alpine (`node*_alpine` on `amd64`, Alpine `nodejs` on `arm64`) while preserving `node.glibc` for glibc `container:` jobs. Runtime execution of `Runner.Listener --version` and the bundled Node runtime are verified during smoke tests before publishing.
 - **Pre-built multi-arch images**: Automatically built and published to GHCR for `linux/amd64` and `linux/arm64` with OCI labels, SBOM, and BuildKit provenance attestations.
-- **Automated release tracking**: A scheduled CI/CD workflow checks `actions/runner` and Ubuntu LTS releases every 6 hours and publishes new combinations with safe semantic tags.
+- **Automated release tracking**: A scheduled CI/CD workflow checks `actions/runner`, Ubuntu LTS, and Alpine Linux releases every 6 hours using lightweight GHCR OCI HTTP snapshot comparison (without starting Docker Buildx when nothing changed), builds/publishes only new combinations or drifted default aliases (`latest`/`alpine`), and removes GHCR tags when a distro branch reaches End of Life (EOL).
 - **Scalable self-hosted runners**: Run one or multiple runner replicas with Docker Compose (`GHA_REPLICAS`).
 - **Repository & organization support**: Register runners at either the repository (`REPO`) or organization (`ORG`) level.
 - **Docker-out-of-Docker support**: Mounts `/var/run/docker.sock` and includes Docker CLI, Buildx, and Compose plugins. On startup, the container aligns the socket's group permissions for the non-root `runner` user before dropping privileges via `gosu`.
@@ -188,9 +188,10 @@ IMAGE_REPO=ghcr.io/mindelllo/github-runner-docker TARGET_DISTRO=alpine SYNC_COUN
 │   └── ubuntu/
 │       └── Dockerfile                 # Multi-arch Ubuntu LTS Dockerfile (ARG UBUNTU_VERSION)
 ├── scripts/
-│   ├── resolve-alpine.sh              # Discovers active Alpine versions via endoflife.date + community APKINDEX readiness
-│   ├── resolve-ubuntu-lts.sh          # Discovers active Ubuntu LTS versions via endoflife.date + Docker CE readiness
-│   ├── resolve-versions.sh            # Builds runner × distro matrix and computes safe tags
+│   ├── cleanup-eol-tags.sh            # Deletes GHCR package versions belonging exclusively to EOL distro variants
+│   ├── resolve-alpine.sh              # Discovers active & EOL Alpine versions via endoflife.date + community APKINDEX readiness
+│   ├── resolve-ubuntu-lts.sh          # Discovers active & EOL Ubuntu LTS versions via endoflife.date + Docker CE readiness
+│   ├── resolve-versions.sh            # Builds runner × distro matrix via GHCR OCI API checks, detects alias drift & EOL variants
 │   └── smoke-test.sh                  # Verifies OS version, tools, Runner.Listener, glibc Node, work hook, and entrypoint
 ├── docker-compose.yml                 # Production compose consuming GHCR images
 ├── docker-compose.build.yml           # Local build override
@@ -201,9 +202,9 @@ IMAGE_REPO=ghcr.io/mindelllo/github-runner-docker TARGET_DISTRO=alpine SYNC_COUN
 
 - **[.github/workflows/ci.yml](.github/workflows/ci.yml)**: Runs on pull requests to `main` and pushes to non-`main` branches. Runs Hadolint (`docker/ubuntu/Dockerfile` and `docker/alpine/Dockerfile`), ShellCheck, `docker compose config --quiet` (including `RUNNER_DISTRO=alpine`), resolves active Ubuntu LTS and Alpine Linux versions, and builds/smoke-tests natively on both `linux/amd64` (`ubuntu-latest`) and `linux/arm64` (`ubuntu-24.04-arm`) for every active distro version.
 - **[.github/workflows/publish.yml](.github/workflows/publish.yml)**:
-  - **Schedule (`0 */6 * * *`)**: Resolves active Ubuntu LTS releases, active Alpine branches, and the latest `actions/runner` stable releases (default `3`, configurable via repository variable `SYNC_VERSIONS_COUNT`), then builds/publishes any missing `X.Y.Z-<distro><os_version>` variant in GHCR.
-  - **Push to `main`** (changes under `docker/**`, `publish.yml`, `resolve-ubuntu-lts.sh`, `resolve-alpine.sh`, `resolve-versions.sh`, or `smoke-test.sh`): Force-rebuilds the latest active runner version(s) (default `1`, configurable via `ACTIVE_REBUILD_COUNT`) across all active Ubuntu LTS and Alpine releases.
-  - **Manual (`workflow_dispatch`)**: Supports optional `runner_version`, `distro` (`all`, `ubuntu`, `alpine`), `os_version`, `sync_count`, and `force_rebuild` inputs.
+  - **Schedule (`0 */6 * * *`)**: Performs a lightweight snapshot check (no Docker Buildx or registry login in `resolve`) against `actions/runner`, active/EOL Ubuntu LTS and Alpine releases, and the GHCR OCI v2 tag list (default `3` runner releases, configurable via repository variable `SYNC_VERSIONS_COUNT`). It only triggers `build-and-test`/`merge` when a new `X.Y.Z-<distro><os_version>` variant is missing or a default floating alias (`latest`/`alpine`) drifts from its canonical tag. When confirmed EOL distro variants still exist in GHCR, `cleanup-eol` removes their tagged package versions (skipping untagged manifests and mixed active+EOL tags; package versions on public GHCR with >5,000 downloads are warned and skipped per GitHub policy, and the repository needs Admin access under Package Settings → Manage Actions access).
+  - **Push to `main`** (changes under `docker/**`, `publish.yml`, `resolve-ubuntu-lts.sh`, `resolve-alpine.sh`, `resolve-versions.sh`, `cleanup-eol-tags.sh`, or `smoke-test.sh`): Force-rebuilds the latest active runner version(s) (default `1`, configurable via `ACTIVE_REBUILD_COUNT`) across all active Ubuntu LTS and Alpine releases.
+  - **Manual (`workflow_dispatch`)**: Supports optional `runner_version`, `distro` (`all`, `ubuntu`, `alpine`), `os_version`, `sync_count`, `force_rebuild`, and `cleanup_eol` inputs.
   - Builds, smoke-tests (including distro/version validation, `Runner.Listener --version`, bundled Node, and `fix-work-permissions.sh`), and pushes per-architecture digests natively on `ubuntu-latest` (`linux/amd64`) and `ubuntu-24.04-arm` (`linux/arm64`) with SBOM/provenance and without QEMU, then merges multi-arch manifests with `docker buildx imagetools create` and verifies each canonical manifest with `docker buildx imagetools inspect`.
 
 ## How It Works
