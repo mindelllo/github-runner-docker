@@ -7,6 +7,7 @@ SKIP_READINESS_CHECK="${SKIP_READINESS_CHECK:-false}"
 GITHUB_OUTPUT="${GITHUB_OUTPUT:-}"
 
 ready_versions=()
+eol_versions=()
 
 if [ -n "${UBUNTU_VERSIONS}" ]; then
     echo "Using explicit UBUNTU_VERSIONS override: ${UBUNTU_VERSIONS}" >&2
@@ -76,6 +77,23 @@ else
         echo "Active Ubuntu LTS ready: ${ver} (${codename:-unknown})" >&2
         ready_versions+=("${ver}")
     done <<< "${discovered}"
+
+    eol_discovered=$(printf '%s' "${EOL_JSON}" | jq -r --arg today "${TODAY}" '
+        [
+            .[]
+            | select(.lts == true)
+            | select((.eol == true) or ((.eol | type) == "string" and .eol < $today))
+            | select((.cycle | type) == "string" and (.cycle | test("^[0-9]+\\.[0-9]+$")))
+            | .cycle
+        ]
+        | unique
+        | sort_by(split(".") | map(tonumber))
+        | reverse
+        | .[]
+    ')
+    if [ -n "${eol_discovered}" ]; then
+        mapfile -t eol_versions <<< "${eol_discovered}"
+    fi
 fi
 
 if [ "${#ready_versions[@]}" -eq 0 ]; then
@@ -100,7 +118,12 @@ if [ -n "${DEFAULT_UBUNTU_VERSION}" ]; then
 fi
 
 versions_json=$(printf '%s\n' "${ready_versions[@]}" | jq -R -s -c 'split("\n") | map(select(length > 0))')
-output_json=$(jq -c --arg default "${default_ubuntu}" --argjson versions "${versions_json}" '{"default": $default, "versions": $versions}' <<< '{}')
+if [ "${#eol_versions[@]}" -gt 0 ]; then
+    eol_versions_json=$(printf '%s\n' "${eol_versions[@]}" | jq -R -s -c --argjson active "${versions_json}" 'split("\n") | map(select(length > 0)) | . - $active')
+else
+    eol_versions_json='[]'
+fi
+output_json=$(jq -c --arg default "${default_ubuntu}" --argjson versions "${versions_json}" --argjson eol_versions "${eol_versions_json}" '{"default": $default, "versions": $versions, "eol_versions": $eol_versions}' <<< '{}')
 ubuntu_matrix_json=$(jq -c --argjson versions "${versions_json}" '{"ubuntu_version": $versions}' <<< '{}')
 
 echo "Resolved Ubuntu LTS versions: ${ready_versions[*]} (default=${default_ubuntu})" >&2
@@ -110,6 +133,7 @@ if [ -n "${GITHUB_OUTPUT}" ]; then
         echo "default_ubuntu=${default_ubuntu}"
         echo "ubuntu_versions=${versions_json}"
         echo "ubuntu_matrix=${ubuntu_matrix_json}"
+        echo "eol_ubuntu_versions=${eol_versions_json}"
     } >> "${GITHUB_OUTPUT}"
 fi
 
