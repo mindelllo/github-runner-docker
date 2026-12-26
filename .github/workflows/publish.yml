@@ -244,7 +244,7 @@ jobs:
           printf '%s' "${DIGEST}" > "/tmp/digests/${CANONICAL_TAG}-${ARCH}"
 
       - name: Upload image digest
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: digest-${{ matrix.canonical_tag }}-${{ matrix.arch }}
           path: /tmp/digests/${{ matrix.canonical_tag }}-${{ matrix.arch }}
